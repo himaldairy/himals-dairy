@@ -166,6 +166,106 @@
   }
 })();
 </script>
+<script>
+(function excludeRejectedFromAllCalculations() {
+  const isOk = x => x && x.status !== 'REJECTED';
+
+  // १. १५-दिने किसान सेटलमेन्ट (Settlement Table) बाट Reject हटाउने
+  window.rSet = function() {
+    let m = document.getElementById('mFil').value.trim(), h = document.getElementById('hFil').value;
+    document.getElementById('setTbl').innerHTML = (db.frm || []).map(f => {
+      let c = (db.col || []).filter(x => isOk(x) && x.code === f.code && gP(x.dt).m === m && (h === 'Full Month' || gP(x.dt).h === h));
+      let a = (db.adv || []).filter(x => isOk(x) && x.code === f.code && gP(x.dt).m === m && (h === 'Full Month' || gP(x.dt).h === h));
+      let lq = c.reduce((s, x) => s + x.q, 0), la = c.reduce((s, x) => s + x.tot, 0), ac = a.reduce((s, x) => s + x.amt, 0);
+      return `<tr><td>${f.code}</td><td><b>${f.name}</b></td><td>${lq.toFixed(2)}</td><td>Rs. ${la.toFixed(2)}</td><td style="color:red">Rs. ${ac.toFixed(2)}</td><td style="color:#0f766e"><b>Rs. ${(la - ac).toFixed(2)}</b></td><td><button class="btn bs" onclick="pSlip('${f.code}')">🖨️</button></td></tr>`;
+    }).join('');
+  };
+
+  // २. किसानको १५-दिने भुक्तानी रसिद (Print Slip) बाट पनि Reject हटाउने
+  window.pSlip = function(code) {
+    let m = document.getElementById('mFil').value.trim(), h = document.getElementById('hFil').value;
+    let f = (db.frm || []).find(x => x.code === code);
+    if (!f) return;
+    let c = (db.col || []).filter(x => isOk(x) && x.code === code && gP(x.dt).m === m && (h === 'Full Month' || gP(x.dt).h === h));
+    let a = (db.adv || []).filter(x => isOk(x) && x.code === code && gP(x.dt).m === m && (h === 'Full Month' || gP(x.dt).h === h));
+    let lq = c.reduce((s, x) => s + x.q, 0), la = c.reduce((s, x) => s + x.tot, 0), ac = a.reduce((s, x) => s + x.amt, 0);
+    let lg = db.cfg.logo ? `<img src="${db.cfg.logo}" style="width:45px;height:45px;object-fit:contain;display:block;margin:0 auto 4px auto">` : "";
+    let w = window.open('', '', 'width=380,height=500');
+    w.document.write(`<body style="font-family:monospace;padding:12px">${lg}<h3 style="text-align:center;margin:0">${db.cfg.name}</h3><p style="text-align:center;font-size:11px">${db.cfg.addr}</p><hr>Farmer: ${f.code} - ${f.name}<br>Period: ${m} (${h})<br>Milk: ${lq.toFixed(2)} Ltr<br>Amount: Rs. ${la.toFixed(2)}<br>Cut: Rs. ${ac.toFixed(2)}<hr><h3>NET: Rs. ${(la - ac).toFixed(2)}</h3><p style="font-size:10px;text-align:center">© Himal's Dairy Software</p></body>`);
+    w.print();
+  };
+
+  // ३. पसल बिक्री (Sales Report) र उधारो (Udharo) बाट Reject हटाउने
+  window.rSalRep = function() {
+    let c = 0, u = 0;
+    const isAdm = JSON.parse(sessionStorage.getItem('himal_active_user') || 'null')?.role === 'Admin';
+    document.getElementById('salRepTbl').innerHTML = (db.sal || []).map((x, idx) => ({ x, idx })).reverse().map(({ x, idx }) => {
+      if (isOk(x)) { if (x.t === 'Cash') c += x.tot; else u += x.tot; }
+      const st = !isOk(x)
+        ? `<span style="color:#dc2626;font-weight:700;font-size:10px">REJECTED</span>`
+        : (isAdm ? `<button class="bd" style="background:#b91c1c" onclick="rejectVch('sal',${idx})">Reject</button>` : `<span style="color:#0f766e;font-size:11px">✓</span>`);
+      return `<tr style="${!isOk(x) ? 'background:#fee2e2;text-decoration:line-through' : ''}"><td><b>#${x.vNo || ('S' + (idx + 1))}</b></td><td>${x.by || 'Admin'}</td><td>${x.dt}</td><td>${x.cust || '-'}</td><td>${x.p}</td><td>${x.q}</td><td><b>Rs. ${x.tot}</b></td><td>${x.t}</td><td>${st}</td></tr>`;
+    }).join('');
+    document.getElementById('totCash').innerText = "Rs. " + c;
+    document.getElementById('totCred').innerText = "Rs. " + u;
+    document.getElementById('totAllSal').innerText = "Rs. " + (c + u);
+  };
+
+  window.rUdh = function() {
+    let map = {};
+    (db.sal || []).filter(x => isOk(x) && x.t !== 'Cash').forEach(x => { let k = x.cust || "Unknown"; map[k] = (map[k] || 0) + x.tot; });
+    document.getElementById('udhTbl').innerHTML = Object.keys(map).map(k => {
+      let paid = db.udhPay[k] || 0, due = map[k] - paid;
+      return `<tr><td><b>${k}</b></td><td>Rs. ${map[k]}</td><td style="color:green">Rs. ${paid}</td><td style="color:red"><b>Rs. ${due}</b></td><td><button class="btn bs" onclick="payUdh('${k}')">Receive</button></td></tr>`;
+    }).join('');
+  };
+
+  // ४. फ्याक्ट्री हिसाब (Factory Account) बाट Reject हटाउने
+  window.rFacRep = function() {
+    const validFac = (db.fac || []).filter(isOk);
+    let tl = validFac.reduce((s, x) => s + x.q, 0), ta = validFac.reduce((s, x) => s + x.tot, 0), tr = (db.facPay || []).reduce((s, x) => s + x.amt, 0);
+    document.getElementById('fTotLtr').innerText = tl.toFixed(2) + " Ltr";
+    document.getElementById('fTotAmt').innerText = "Rs. " + ta.toFixed(0);
+    document.getElementById('fTotRec').innerText = "Rs. " + tr.toFixed(0);
+    document.getElementById('fTotDue').innerText = "Rs. " + (ta - tr).toFixed(0);
+    document.getElementById('fpTbl').innerHTML = (db.facPay || []).slice().reverse().map(x => `<tr><td>${x.dt}</td><td>${x.nm}</td><td><b>Rs. ${x.amt}</b></td><td>${x.nt || '-'}</td></tr>`).join('');
+  };
+
+  // ५. Dashboard & P&L बाट Reject हटाउने
+  window.rPnL = function() {
+    let m = document.getElementById('pMon').value.trim();
+    let c = (db.col || []).filter(x => isOk(x) && gP(x.dt).m === m);
+    let s = (db.sal || []).filter(x => isOk(x) && gP(x.dt).m === m);
+    let fc = (db.fac || []).filter(x => isOk(x) && gP(x.dt).m === m);
+    let e = (db.exp || []).filter(x => gP(x.dt).m === m);
+    let tm = c.reduce((a, b) => a + b.q, 0), tp = c.reduce((a, b) => a + b.tot, 0);
+    let ts = s.reduce((a, b) => a + b.tot, 0) + fc.reduce((a, b) => a + b.tot, 0), te = e.reduce((a, b) => a + b.amt, 0);
+    document.getElementById('kM').innerText = tm.toFixed(2) + " Ltr";
+    document.getElementById('kP').innerText = "Rs. " + tp.toFixed(0);
+    document.getElementById('kS').innerText = "Rs. " + ts.toFixed(0);
+    document.getElementById('kN').innerText = "Rs. " + (ts - tp - te).toFixed(0);
+    document.getElementById('expTbl').innerHTML = e.map(x => `<tr><td>${x.dt}</td><td>${x.t}</td><td>Rs. ${x.amt}</td></tr>`).join('');
+  };
+
+  // ६. Reject हुनासाथ सबै रिपोर्ट तुरुन्तै रिफ्रेस गराउने
+  const origSafeRej = window.safeRejectPosMilk;
+  if (typeof origSafeRej === 'function') {
+    window.safeRejectPosMilk = function(idx) {
+      origSafeRej(idx);
+      rSet(); rPnL();
+    };
+  }
+  const origRejVch = window.rejectVch;
+  if (typeof origRejVch === 'function') {
+    window.rejectVch = function(k, idx) {
+      origRejVch(k, idx);
+      rSet(); rUdh(); rFacRep(); rPnL();
+    };
+  }
+
+  rSet(); rUdh(); rFacRep(); rPnL();
+})();
+</script>
 
   
 </body>
