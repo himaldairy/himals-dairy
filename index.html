@@ -16,5 +16,109 @@
   document.close();
 })();
 </script>
+
+<script>
+(function posQualityPrintAndSafeReject() {
+  const getUser = () => (JSON.parse(sessionStorage.getItem('himal_active_user') || 'null')?.name || 'Operator');
+
+  // १. POS Entry सेभ गर्दा: Duplicate Check + कम गुणस्तर कट्टा (विकल्प ३) + Print सोध्ने (विकल्प १)
+  const origSaveC = window.saveC;
+  if (typeof origSaveC === 'function') {
+    window.saveC = function(...args) {
+      const dt = (document.getElementById('pDate')?.value || '').trim();
+      const sh = document.getElementById('pShift')?.value || '';
+      const code = (document.getElementById('pCode')?.value || '').trim();
+      const qtyEl = document.getElementById('pQty');
+      let qty = parseFloat(qtyEl?.value) || 0;
+      const fat = parseFloat(document.getElementById('pFat')?.value) || 0;
+      const snf = parseFloat(document.getElementById('pSnf')?.value) || 0;
+
+      if (!dt || !code || qty <= 0) return origSaveC.apply(this, args);
+
+      const farmer = (db.frm || []).find(f => f.code === code);
+      const fName = farmer ? farmer.name : code;
+
+      // क) दोहोरो इन्ट्री (Duplicate Entry) जाँच
+      const existing = (db.col || []).filter(c => c.dt === dt && c.sh === sh && c.code === code && c.status !== 'REJECTED');
+      if (existing.length > 0) {
+        const prevLtr = existing.reduce((sum, item) => sum + item.q, 0);
+        if (!confirm(`⚠️ सावधानी (Duplicate Entry)!\n\nकिसान: ${code} - ${fName}\nमिति: ${dt} (${sh})\nपहिले नै ${prevLtr.toFixed(2)} Ltr इन्ट्री भइसकेको छ।\n\nके फेरि अर्को इन्ट्री गर्न चाहनुहुन्छ?`)) {
+          document.getElementById('pCode')?.focus();
+          return;
+        }
+      }
+
+      // ख) विकल्प ३: कम गुणस्तर (Low Fat < 3.5% वा SNF < 7.5%) हुँदा कट्टा सोध्ने
+      if (farmer && farmer.mode === 'Fat+SNF' && ((fat > 0 && fat < 3.5) || (snf > 0 && snf < 7.5))) {
+        const cutWanted = confirm(`⚠️ कम गुणस्तर चेतावनी (Low Quality Alert)!\n\nकिसान: ${fName} | Fat: ${fat}% | SNF: ${snf}%\nदूधको गुणस्तर मापदण्डभन्दा कम छ।\n\nके लिटर कट्टा (Deduction) गरेर इन्ट्री गर्ने हो?`);
+        if (cutWanted) {
+          const cutLtr = parseFloat(prompt(`कुल ${qty} Ltr बाट कति लिटर (Ltr) कट्टा गर्ने?`, "0.5")) || 0;
+          if (cutLtr > 0 && cutLtr < qty) {
+            qty = +(qty - cutLtr).toFixed(2);
+            qtyEl.value = qty;
+            if (typeof cLive === 'function') cLive();
+            alert(`✂️ ${cutLtr} Ltr कट्टा गरियो! अब खुद ${qty} Ltr सेभ हुँदैछ।`);
+          }
+        }
+      }
+
+      // डेटा सेभ गर्ने
+      origSaveC.apply(this, args);
+
+      // ग) विकल्प १: सेभ भएपछि रसिद प्रिन्ट (Token Print) गर्ने कि नगर्ने सोध्ने
+      setTimeout(() => {
+        if (confirm(`✅ दूध संकलन सेभ भयो!\n\nके ग्राहकको रसिद (Token Receipt) प्रिन्ट गर्ने हो?`)) {
+          window.print();
+        }
+      }, 150);
+    };
+  }
+
+  // २. जुनसुकै User ID बाट इन्ट्री भएको भए पनि POS बाट हटाउन खोज्दा चेतावनी + Confirm पछि Reject हुने
+  window.safeRejectPosMilk = function(idx) {
+    const item = db.col?.[idx];
+    if (!item || item.status === 'REJECTED') return;
+
+    const step1 = confirm(`⚠️ चेतावनी (Reject Warning)!\n\nटोकन नं: #${item.id}\nकिसान: ${item.code} - ${item.name} (${item.q} Ltr)\nइन्ट्री गर्ने User: ${item.by || 'Operator'}\n\nके तपाईं यो दूध संकलन इन्ट्री हटाउन (Reject गर्न) निश्चित हुनुहुन्छ?`);
+    if (!step1) return;
+
+    const reason = prompt("Reject गर्नुको कारण अनिवार्य लेख्नुहोस् (उदा: गल्ती लिटर / अर्कै किसान):");
+    if (!reason || !reason.trim()) {
+      return alert("❌ कारण नलेखी Reject गर्न मिल्दैन!");
+    }
+
+    item.status = 'REJECTED';
+    item.rejReason = reason.trim();
+    item.rejBy = getUser();
+    sv();
+
+    rPos();
+    if (typeof rColRep === 'function') rColRep();
+    if (typeof rSet === 'function') rSet();
+    if (typeof rPnL === 'function') rPnL();
+    alert(`🚫 टोकन #${item.id} सफलतापूर्वक Reject भयो!`);
+  };
+
+  // ३. POS को Shift Entries तालिकामा सबै प्रयोगकर्तालाई Reject बटन (चेतावनी सहित) देखाउने
+  window.rPos = function() {
+    let dt = document.getElementById('pDate').value.trim(), sh = document.getElementById('pShift').value;
+    document.getElementById('posTbl').innerHTML = db.col.map((x, idx) => ({ x, idx }))
+      .filter(o => o.x.dt === dt && o.x.sh === sh).reverse()
+      .map(({ x, idx }) => {
+        const isRej = x.status === 'REJECTED';
+        const btn = isRej
+          ? `<span style="color:#dc2626;font-weight:700;font-size:10px" title="Reason: ${x.rejReason || ''}">REJECTED</span>`
+          : `<button class="bd" style="background:#b91c1c;display:inline-block!important" onclick="safeRejectPosMilk(${idx})">Reject</button>`;
+        return `<tr style="${isRej ? 'background:#fee2e2;color:#991b1b;text-decoration:line-through' : ''}">
+          <td>#${x.id} (${x.code})</td><td>${x.name}</td><td>${x.q}</td><td>${x.r}</td><td><b>${x.tot}</b></td><td>${btn}</td>
+        </tr>`;
+      }).join('');
+  };
+
+  if (typeof rPos === 'function') rPos();
+})();
+</script>
+
+  
 </body>
 </html>
