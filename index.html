@@ -118,6 +118,54 @@
   if (typeof rPos === 'function') rPos();
 })();
 </script>
+<script>
+(function keepSameTabOnRefresh() {
+  // १. जुनसुकै मेनुमा क्लिक गर्दा हालको पेज सेभ गर्ने
+  document.addEventListener('click', function(e) {
+    const navBtn = e.target.closest('.nav');
+    if (navBtn) {
+      const oc = navBtn.getAttribute('onclick') || '';
+      const m = oc.match(/tab\('([^']+)'/);
+      const targetId = m ? m[1] : (navBtn.id === 'navAddrRep' ? 'addrRep' : null);
+      if (targetId) sessionStorage.setItem('dairyLastTab', targetId);
+    }
+  }, true);
+
+  // २. पेज लोड/रिफ्रेस हुनासाथ अघिल्लो सेभ भएको पेज खोल्ने
+  window.addEventListener('DOMContentLoaded', restoreLastTab);
+  setTimeout(restoreLastTab, 150);
+
+  function restoreLastTab() {
+    const lastId = sessionStorage.getItem('dairyLastTab');
+    if (!lastId || !document.getElementById(lastId)) return;
+
+    document.querySelectorAll('.sec').forEach(s => s.classList.remove('active'));
+    document.querySelectorAll('.nav').forEach(n => n.classList.remove('active'));
+
+    document.getElementById(lastId).classList.add('active');
+    const activeBtn = Array.from(document.querySelectorAll('.nav')).find(b =>
+      (b.getAttribute('onclick') || '').includes(`'${lastId}'`) || (lastId === 'addrRep' && b.id === 'navAddrRep')
+    );
+    if (activeBtn) {
+      activeBtn.classList.add('active');
+      const titleEl = document.getElementById('pTitle');
+      if (titleEl) titleEl.innerText = activeBtn.innerText;
+    }
+
+    if (lastId === 'colRep' && typeof rColRep === 'function') rColRep();
+    if (lastId === 'fac' && typeof rFac === 'function') rFac();
+    if (lastId === 'facRep' && typeof rFacRep === 'function') rFacRep();
+    if (lastId === 'salRep' && typeof rSalRep === 'function') rSalRep();
+    if (lastId === 'udharo' && typeof rUdh === 'function') rUdh();
+    if (lastId === 'set' && typeof rSet === 'function') rSet();
+    if (lastId === 'pnl' && typeof rPnL === 'function') rPnL();
+    if (lastId === 'frm' && typeof rFrm === 'function') rFrm();
+    if (lastId === 'adv' && typeof rAdv === 'function') rAdv();
+    if (lastId === 'shop' && typeof rShop === 'function') rShop();
+    if (lastId === 'pos' && typeof rPos === 'function') rPos();
+  }
+})();
+</script>
 
   
 </body>
